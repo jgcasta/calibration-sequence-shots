@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZWO Calibration Library GUI v1.2.1. Uncalibrated RAW16 captures."""
+"""ZWO Calibration Library GUI v1.2.2. Uncalibrated RAW16 captures."""
 from __future__ import annotations
 import csv
 import os
@@ -31,7 +31,7 @@ def file_token(value: object) -> str:
 class DarkFlatApp(BaseApp):
     def _build(self):
         super()._build()
-        self.root.title('ZWO Calibration Library · 1.2.1')
+        self.root.title('ZWO Calibration Library · 1.2.2')
         self.root.geometry('1200x850')
         self.root.minsize(890, 620)
         self.sdk_config = Path.home() / '.config' / 'zwo-dark-library' / 'settings.json'
@@ -110,7 +110,7 @@ class DarkFlatApp(BaseApp):
             e = ttk.Entry(extra, textvariable=var, width=25)
             e.grid(row=i, column=1, sticky='ew', pady=3)
             self.extra_entries.append(e)
-        self.flat_check = ttk.Checkbutton(extra, text='Capture DARK-FLATS and FLATS after DARKS', variable=self.use_flats)
+        self.flat_check = ttk.Checkbutton(extra, text='Capture DARK-FLATS and FLATS before DARKS', variable=self.use_flats)
         self.flat_check.grid(row=2, column=0, columnspan=2, sticky='w', pady=(5, 0))
         extra.columnconfigure(1, weight=1)
         ttk.Label(extra, text='The filter is recorded in FITS; filter wheel selection is manual. The light panel is controlled via INDI.',
@@ -152,7 +152,7 @@ class DarkFlatApp(BaseApp):
         # always come first and the vertical scrollbar exposes the whole form.
         graph_section.pack_forget()
         graph_section.pack(fill='x', before=self.start_button.master, pady=(0, 8))
-        self.start_button.configure(text='Start DARKS + DARK-FLATS + FLATS')
+        self.start_button.configure(text='Start DARK-FLATS + FLATS + DARKS')
         self.sdk_button = ttk.Button(self.detect_button.master, text='Select SDK…', command=self.choose_sdk)
         self.sdk_button.pack(side='left', padx=(6,0))
         self.root.after(250, self.refresh_serial_ports)
@@ -535,17 +535,18 @@ class DarkFlatApp(BaseApp):
         except Exception as exc:
             messagebox.showerror('Invalid parameters', str(exc)); return
         if not messagebox.askokcancel('Start session',
-             f'The session will capture {cfg["rows"][0]["count"]} DARKS, {cfg["flat_count"] if cfg["flats"] else 0} DARK-FLATS and {cfg["flat_count"] if cfg["flats"] else 0} FLATS.\n'
+             f'The session will capture {cfg["flat_count"] if cfg["flats"] else 0} DARK-FLATS, '
+             f'{cfg["flat_count"] if cfg["flats"] else 0} FLATS, and {cfg["rows"][0]["count"]} DARKS, in this order.\n'
              f'Folder: {cfg["out"]}\n\n'
-             'DARKS: cover the telescope/camera and block all light.\n'
-             'DARK-FLATS are also captured in the dark, using the FLAT exposure.\n'
-             'You will be prompted to uncover and illuminate before FLATS.\n\nStart now?'):
+             'DARK-FLATS: cover the telescope/camera and block all light.\n'
+             'You will be prompted to prepare uniform illumination for FLATS, then to cover the optics again for DARKS.\n'
+             'DARKS-only mode starts in darkness.\n\nStart now?'):
             return
         try:
             if cfg['flats']:
                 self.panel.prepare_dark()
         except Exception as exc:
-            messagebox.showerror('Panel safety', f'Could not turn the panel light off before DARKS: {exc}')
+            messagebox.showerror('Panel safety', f'Could not turn the panel light off before the dark exposures: {exc}')
             return
         self.running = True
         self.stop_event.clear()
@@ -605,24 +606,34 @@ class DarkFlatApp(BaseApp):
             with csv_file.open('w', newline='', encoding='utf-8') as fp:
                 writer = csv.DictWriter(fp, fieldnames=fieldnames)
                 writer.writeheader()
-                # Fases secuenciales: DARKS, DARK-FLATS (a oscuras), FLATS (iluminados).
-                for frame_type in ('DARK', 'DARKFLAT', 'FLAT'):
-                    if frame_type != 'DARK' and not cfg['flats']: break
+                # Acquisition order: DARK-FLATS (dark), FLATS (lit), DARKS (dark).
+                # With the FLATS option disabled, acquire DARKS only.
+                phases = ('DARKFLAT', 'FLAT', 'DARK') if cfg['flats'] else ('DARK',)
+                for frame_type in phases:
                     if self.stop_event.is_set(): break
-                    if frame_type in ('DARK', 'DARKFLAT') and cfg['flats']:
-                        self.panel.prepare_dark()
                     if frame_type == 'DARKFLAT':
-                        if not self._request_user('DARKS completed.\n\nKeep the cap on and the entire optical system completely dark. '
-                                                  'DARK-FLATS will now be captured with the SAME exposure, gain, offset, temperature and filter as FLATS.\n\nStart DARK-FLATS?'):
-                            self.stop_event.set(); break
-                    if frame_type == 'FLAT':
-                        if not self._request_user('DARK-FLATS completed.\n\nRemove the cap, install the specified filter and switch on the FLAT panel. '
-                                                  'Verify uniform illumination without saturation.\n\nStart FLATS?'):
+                        # The panel was switched off before starting the worker.
+                        self.panel.prepare_dark()
+                        self.messages.put(('log', 'Beginning DARK-FLATS with panel light off'))
+                    elif frame_type == 'FLAT':
+                        if not self._request_user('DARK-FLATS completed.\n\nRemove the opaque cap and prepare uniform illumination '
+                                                  'with the specified filter in place. The application will turn the INDI panel on '
+                                                  'at the configured brightness after you confirm.\n\nStart FLATS?'):
                             self.stop_event.set(); break
                         self.panel.prepare_flat(cfg['brightness'])
-                        self.stop_event.wait(2)  # short light panel stabilization
+                        self.stop_event.wait(2)  # allow illumination to stabilize
                         if self.stop_event.is_set(): break
                         self.messages.put(('log', f'INDI panel on; brightness {cfg["brightness"]}/255'))
+                    elif frame_type == 'DARK':
+                        if cfg['flats']:
+                            # Never continue to DARKS with the panel illuminated.
+                            self.panel.prepare_dark()
+                            self.messages.put(('log', 'INDI panel turned off after FLATS'))
+                            if not self._request_user('FLATS completed. The INDI light panel has been switched off.\n\n'
+                                                      'Cover the telescope/camera completely and confirm that no light can reach the sensor. '
+                                                      'The Flip-Flat cover is NOT moved automatically.\n\nStart DARKS?'):
+                                self.stop_event.set(); break
+                        self.messages.put(('log', 'Beginning DARKS with optics covered'))
                     for index, row in enumerate(cfg['rows'], 1):
                         if self.stop_event.is_set(): break
                         exp = row['exp'] if frame_type == 'DARK' else cfg['flat_exp']

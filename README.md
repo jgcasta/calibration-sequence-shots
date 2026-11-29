@@ -1,8 +1,10 @@
+> **v1.2.2 acquisition order update:** Frames are now acquired in the order **DARK-FLATS → FLATS → DARKS**. The INDI panel is switched off before DARK-FLATS, illuminated for FLATS, and switched off again before the final DARKS. The app asks the user to confirm the optics are covered before starting DARKS. This release retains the v1.2.1 scrollable interface.
+
 > **v1.2.1 GUI layout fix:** The entire window now scrolls vertically, including the complete DARK capture settings (exposure and number of DARKS) and DARK-FLAT / FLAT settings (exposure and number of FLATS). The temperature history chart appears below acquisition and INDI controls, so it no longer hides capture inputs on smaller displays. Scroll using the mouse wheel or the right-side scrollbar.
 
 # ZWO Calibration Library GUI
 
-**Version 1.2.0 — English Edition**
+**Version 1.2.2 — English Edition**
 
 A desktop Python application for acquiring calibration frames with ZWO ASI astronomy cameras on Linux. It captures **DARK**, **DARKFLAT**, and **FLAT** images in RAW16 FITS format, organizes files by object, and controls a compatible INDI light panel (tested in design against the Optec Flip-Flat driver interface).
 
@@ -101,14 +103,14 @@ indiserver -p 7624 indi_flipflat
 
 The application can stop only the INDI server process that it started. Serial-port auto-detection does **not** discover ports on remote INDI hosts; provide the remote host's valid device path manually if applicable.
 
-## Calibration workflow
+## Calibration workflow (v1.2.2)
 
 The acquisition phases run in this exact sequence:
 
-1. **DARK** — camera/optics fully dark; DARK exposure; DARK count. The application commands the light panel off before acquisition.
-2. **DARKFLAT** — still fully dark; same FLAT exposure, gain, offset, temperature and filter as the subsequent FLATS; count equals FLAT count. The application asks for confirmation before continuing.
-3. **FLAT** — uncover and arrange uniform illumination, then confirm the prompt. The program turns on the panel at the configured brightness and waits briefly for stabilization.
-4. **Finish** — the application sends the panel-off command, closes the session CSV and displays the final progress.
+1. **DARKFLAT** — camera/optics fully dark; the INDI light panel is switched off before acquisition. Uses the FLAT exposure, gain, offset, temperature and filter; count equals the FLAT count.
+2. **FLAT** — after DARK-FLATS, a prompt asks the user to remove any opaque cover and prepare the specified filter and uniform illumination. On confirmation, the application turns on the panel at the configured brightness and waits briefly before exposing.
+3. **DARK** — after FLATS, the application **turns the INDI panel off first**. It then asks the user to cover the telescope/camera and confirm complete darkness before acquiring the DARK exposure and requested DARK count.
+4. **Finish** — the application sends a final panel-off command, closes the session CSV and displays progress. If FLAT acquisition is disabled, only DARKS are acquired.
 
 **Do not assume the Flip-Flat cover moves automatically.** The application controls the light source, not the mechanical cover. Follow the prompts and manually check that DARK/DARKFLAT frames are dark and FLATS are illuminated. If the light panel cannot be switched off, stop rather than continue with potentially contaminated DARK frames.
 
